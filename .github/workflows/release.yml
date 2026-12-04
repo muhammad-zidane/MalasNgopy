@@ -1,0 +1,65 @@
+name: Build & Release Windows EXE
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Run unit tests
+        shell: pwsh
+        run: python -m pytest -v
+
+      - name: Build portable Windows executable
+        shell: pwsh
+        run: |
+          pyinstaller --noconfirm --onefile --windowed --paths . --collect-all customtkinter --name "MalasNgopy" src/main.py
+          if (-not (Test-Path "dist/MalasNgopy.exe")) {
+            throw "Build failed: dist/MalasNgopy.exe not found"
+          }
+          $hash = (Get-FileHash "dist/MalasNgopy.exe" -Algorithm SHA256).Hash
+          "$hash  MalasNgopy.exe" | Out-File -FilePath "dist/MalasNgopy.exe.sha256" -Encoding ascii
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: MalasNgopy-windows
+          path: |
+            dist/MalasNgopy.exe
+            dist/MalasNgopy.exe.sha256
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $notes = @"
+          ### Cara Menggunakan
+          1. Unduh file **`MalasNgopy.exe`** di bawah.
+          2. Jalankan langsung (portable, tanpa perlu instalasi Python).
+          3. Jika muncul peringatan **Windows SmartScreen** (*Windows protected your PC*), klik **More info** -> **Run anyway**.
+          "@
+          gh release create "${{ github.ref_name }}" dist/MalasNgopy.exe dist/MalasNgopy.exe.sha256 --title "MalasNgopy ${{ github.ref_name }}" --notes $notes --generate-notes
